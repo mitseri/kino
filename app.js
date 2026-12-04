@@ -81,20 +81,51 @@ function factsOf(it,d){if(!d)return[];const tv=it.kind==="tv",f=[];const ly=(d.l
   if(tv&&rt&&d.number_of_episodes){const h=Math.round(rt*d.number_of_episodes/60);f.push(["Весь сериал",h>=1?"≈ "+RN(h,"час","часа","часов"):"меньше часа"])}
   if(!tv&&rt){const e=new Date(Date.now()+rt*6e4);f.push(["Начнёте сейчас — закончите",e.toLocaleTimeString("ru-RU",{hour:"2-digit",minute:"2-digit"})])}
   return f.filter(x=>x[1])}
-function framesOf(it,d){const out=[];if(it.poster)out.push({u:IMG+"w500"+it.poster,still:false});
-  // the "main" backdrop is usually the same key art as the poster — skip it and show real stills from the film
-  const main=d?.backdrop_path||it.backdrop,all=(d?.images?.backdrops||[]).filter(b=>b.file_path!==main),seen=new Set();
-  const pick=all.filter(b=>!b.iso_639_1).sort((a,b)=>b.vote_average-a.vote_average||b.vote_count-a.vote_count)
-    .filter(b=>{if(seen.has(b.file_path))return false;seen.add(b.file_path);return true}).slice(0,14);
-  pick.forEach(b=>out.push({u:IMG+"w780"+b.file_path,still:true}));
-  if(out.length<2&&main)out.push({u:IMG+"w780"+main,still:true});return out}
-const HASH=new Map();
-function dhash(u){if(HASH.has(u))return HASH.get(u);const pr=new Promise(r=>{const im=new Image();im.crossOrigin="anonymous";
-  im.onload=()=>{try{const c=document.createElement("canvas");c.width=9;c.height=8;const x=c.getContext("2d",{willReadFrequently:true});x.drawImage(im,0,0,9,8);const p=x.getImageData(0,0,9,8).data,L=i=>p[i]*.3+p[i+1]*.59+p[i+2]*.11,h=[];
-    for(let y=0;y<8;y++)for(let i=0;i<8;i++){const a=(y*9+i)*4;h.push(L(a)>L(a+4)?1:0)}r(h)}catch(e){r(null)}};im.onerror=()=>r(null);im.src=u.replace(/\/w\d+\//,"/w92/")});HASH.set(u,pr);return pr}
-async function uniqFrames(fr,main){const hs=await Promise.all(fr.map(f=>f.still?dhash(f.u):null)),ref=[];if(main){const m=await dhash(IMG+"w92"+main);if(m)ref.push(m)}
-  const near=(a,b)=>a.reduce((s,v,i)=>s+(v!==b[i]),0)<=16,out=[];
-  fr.forEach((f,i)=>{const h=hs[i];if(!f.still){out.push(f);return}if(h&&ref.some(r=>near(r,h)))return;if(h)ref.push(h);out.push(f)});return out.slice(0,7)}
+// Film stills: textless backdrops → TV episode stills → frames from the trailer → cover art.
+// Every candidate is compared with the ones already kept, so near-identical shots never appear twice.
+const STILLS=new Map(),SAME=.72,WANT=6,ENOUGH=4,VLANG="ru,uk,en,null,es,fr,de,it,pl,tr,ja,ko,zh,hi,ta,te,th,id,pt";
+const posterOf=it=>it.poster?[{u:IMG+"w500"+it.poster,still:false}]:[];
+function stillsOf(it,d){if(!STILLS.has(it.k)){const p=findStills(it,d).catch(()=>({ok:false,list:[]}));STILLS.set(it.k,p);p.then(r=>{if(!r.ok)STILLS.delete(it.k)})}return STILLS.get(it.k).then(r=>r.list)}
+function canvas(w,h){const c=document.createElement("canvas");c.width=w;c.height=h;return[c,c.getContext("2d",{willReadFrequently:true})]}
+function grays(x,w,h){const p=x.getImageData(0,0,w,h).data,out=new Float32Array(w*h);for(let i=0;i<out.length;i++)out[i]=p[i*4]*.3+p[i*4+1]*.59+p[i*4+2]*.11;return out}
+// cut the black bars that trailer frames come with (symmetric, so dark scenes are not eaten from one side)
+function trimBars(img){const W=160,H=90,[,x]=canvas(W,H);x.drawImage(img,0,0,W,H);const g=grays(x,W,H);
+  const dark=(n,at)=>{let k=0;for(let i=0;i<n;i++)if(g[at(i)]<28)k++;return k>=n*.95},run=(max,f)=>{let i=0;while(i<max&&f(i))i++;return i};
+  const row=y=>dark(W,i=>y*W+i),col=c=>dark(H,i=>i*W+c);
+  const v=Math.min(run(H/4|0,i=>row(i)),run(H/4|0,i=>row(H-1-i))),h=Math.min(run(W/4,i=>col(i)),run(W/4,i=>col(W-1-i)));
+  const sx=h?(h+1)*img.width/W:0,sy=v?(v+1)*img.height/H:0,[c,cx]=canvas(Math.round(img.width-2*sx),Math.round(img.height-2*sy));
+  cx.drawImage(img,sx,sy,img.width-2*sx,img.height-2*sy,0,0,c.width,c.height);return c}
+// signature: the whole frame plus zoomed-in windows of it, so a crop or re-grade of the same shot still matches
+function signature(img){const[base,bx]=canvas(96,54);bx.drawImage(img,0,0,96,54);const g=grays(bx,96,54);let m=0,v=0;g.forEach(p=>m+=p);m/=g.length;g.forEach(p=>v+=(p-m)**2);
+  const[,x]=canvas(24,14),crops=[];
+  for(const s of[1,.9,.8,.7,.6])for(const fx of s===1?[0]:[0,.25,.5,.75,1])for(const fy of s===1?[0]:[0,.5,1]){
+    x.drawImage(base,(96-96*s)*fx,(54-54*s)*fy,96*s,54*s,0,0,24,14);const p=grays(x,24,14);let a=0;p.forEach(q=>a+=q);a/=p.length;let n=0;for(let i=0;i<p.length;i++){p[i]-=a;n+=p[i]*p[i]}n=Math.sqrt(n)||1;for(let i=0;i<p.length;i++)p[i]/=n;crops.push(p)}
+  return{blank:m<16||Math.sqrt(v/g.length)<12,crops}}
+function likeness(a,b){let best=-1;const dot=(p,q)=>{let s=0;for(let i=0;i<p.length;i++)s+=p[i]*q[i];if(s>best)best=s};b.crops.forEach(q=>dot(a.crops[0],q));a.crops.forEach(p=>dot(p,b.crops[0]));return best}
+async function loadStill(c,state){for(const s of[c,c.spare].filter(Boolean)){try{
+    const r=await fetch(s.probe,{mode:"cors"});if(!r.ok)continue;const img=await createImageBitmap(await r.blob());if(img.width<=160)continue;
+    if(!c.video)return{u:s.u,sig:signature(img)};
+    const cut=trimBars(img),sig=signature(cut);if(sig.blank)return null;const blob=await new Promise(ok=>cut.toBlob(ok,"image/jpeg",.9));return{u:URL.createObjectURL(blob),sig}
+  }catch(e){state.ok=false}}return null}
+// pick the most different frames first; anything too close to a kept one is dropped
+async function addStills(cands,kept,state){let pool=(await Promise.all(cands.map((c,rank)=>loadStill(c,state).then(s=>s&&{...s,rank})))).filter(Boolean);
+  while(kept.length<WANT&&pool.length){let best=null,score=-9;
+    pool=pool.filter(p=>{const near=kept.reduce((m,k)=>Math.max(m,likeness(p.sig,k.sig)),0);if(near>SAME)return false;const sc=1-near-p.rank*.015;if(sc>score){score=sc;best=p}return true});
+    if(!best)break;kept.push(best);pool=pool.filter(p=>p!==best)}}
+const tmdbStill=path=>({u:IMG+"w780"+path,probe:IMG+"w300"+path+"?cors=1"});
+async function findStills(it,d){const state={ok:!!d},kept=[],main=d?.backdrop_path||it.backdrop;
+  const all=[...(d?.images?.backdrops||[])].sort((a,b)=>b.vote_average-a.vote_average||b.vote_count-a.vote_count);
+  await addStills(all.filter(b=>!b.iso_639_1&&b.file_path!==main).slice(0,18).map(b=>tmdbStill(b.file_path)),kept,state);
+  if(kept.length<ENOUGH&&it.kind==="tv")try{const eps=((await tmdb(`/tv/${it.id}/season/1`)).episodes||[]).map(e=>e.still_path).filter(Boolean),step=Math.max(1,eps.length/10);
+    await addStills(Array.from({length:Math.min(10,eps.length)},(_,i)=>tmdbStill(eps[Math.floor(i*step)])),kept,state)}catch(e){state.ok=false}
+  if(kept.length<ENOUGH&&d)try{const order=["ru","uk","en"];
+    const vs=((await tmdb(`/${it.kind}/${it.id}/videos`,{include_video_language:VLANG})).results||[]).filter(v=>v.site==="YouTube"&&["Trailer","Teaser","Clip"].includes(v.type)&&/^[\w-]{11}$/.test(v.key))
+      .sort((a,b)=>(order.includes(a.iso_639_1)?order.indexOf(a.iso_639_1):3)-(order.includes(b.iso_639_1)?order.indexOf(b.iso_639_1):3)).slice(0,3);
+    const yt=(k,n)=>({u:"",probe:`/yt/${k}/${n}.jpg`});
+    await addStills(vs.flatMap(v=>[1,2,3].map(i=>({...yt(v.key,"maxres"+i),video:true,spare:yt(v.key,"sd"+i)}))),kept,state)}catch(e){state.ok=false}
+  if(kept.length<ENOUGH&&main)await addStills([tmdbStill(main)],kept,state);
+  if(kept.length<2)await addStills(all.filter(b=>b.iso_639_1&&b.file_path!==main).slice(0,5).map(b=>tmdbStill(b.file_path)),kept,state);
+  return{ok:state.ok,list:kept.map(k=>({u:k.u,still:true,sig:k.sig}))}}
 function videosOf(d){const order=["ru","uk","en"],nm={Trailer:"Трейлер",Teaser:"Тизер",Clip:"Отрывок",Featurette:"О съёмках"},ln={ru:"рус",uk:"укр",en:"англ"};
   return (d?.videos?.results||[]).filter(v=>v.site==="YouTube"&&nm[v.type]).sort((a,b)=>Object.keys(nm).indexOf(a.type)-Object.keys(nm).indexOf(b.type)||order.indexOf(a.iso_639_1)-order.indexOf(b.iso_639_1))
     .slice(0,6).map(v=>({key:v.key,label:nm[v.type]+(ln[v.iso_639_1]?" · "+ln[v.iso_639_1]:"")}))}
@@ -625,13 +656,13 @@ async function hydrateCard(el,it){
   const d=await details(it);if(!el.isConnected)return;
   if(d?.overview&&!it.d){it.d=d.overview;const dd=el.querySelector(".desc,.clamp");if(dd&&!dd.textContent.trim())dd.textContent=d.overview}
   if(d&&!d.overview&&window.LANG!=="ru"){try{const en=await tmdb(`/${it.kind}/${it.id}`,{language:"en-US"});if(en?.overview){d.overview=en.overview;it.d=en.overview;const dd=el.querySelector(".desc,.clamp");if(dd&&!dd.textContent.trim())dd.textContent=en.overview}}catch(e){}}
-  el._frames=framesOf(it,d).slice(0,9);el._i=0;
+  el._frames=posterOf(it);el._i=0;
   const bars=()=>{el.querySelector(".bars").innerHTML=el._frames.length>1?el._frames.map((_,j)=>`<span class="${j===el._i?"on":""}"></span>`).join(""):""};bars();
-  uniqFrames(framesOf(it,d),d?.backdrop_path||it.backdrop).then(fr=>{if(!el.isConnected)return;const cur=el._frames[el._i]?.u;el._frames=fr;const j=fr.findIndex(f=>f.u===cur);el._i=j<0?0:j;bars();if(j<0)showFrame(el,0)});
+  stillsOf(it,d).then(list=>{if(!el.isConnected||!list.length)return;const had=el._frames.length;el._frames=[...posterOf(it),...list];bars();list.forEach(f=>{const im=new Image();im.src=f.u});if(!had)showFrame(el,0)});
   const dx=el.querySelector(".dx");if(dx){dx.outerHTML=detailsHTML(it,d);loadColl(el);loadImdb(el)}
   keyFacts(el,it,d);
   const tr=trailerOf(d),b=el.querySelector("[data-tr]");b.onclick=e=>{e.stopPropagation();playTrailer(it,tr)};
-  el._frames.slice(1).forEach(f=>{const im=new Image();im.src=f.u});showFrame(el,0);
+  showFrame(el,el._i);
 }
 function keyFacts(el,it,d){const kf=el.querySelector(".kf");if(!kf||!d)return;const tv=it.kind==="tv",out=[];
   const rt=tv?((d.episode_run_time||[])[0]||d.last_episode_to_air?.runtime):d.runtime;
@@ -667,7 +698,7 @@ function renderSwipe(loadingNow){
     :`<div class="swempty"><strong>По этому фильтру всё</strong>Ослабьте «Жанры и годы».<button class="btn red" id="rt">Изменить</button></div>`;
     const rt=$("#rt");if(rt)rt.onclick=deckErr?resetDeck:openPrefs;return}
   S.innerHTML=(deck[1]?cardHTML(deck[1],false):"")+cardHTML(deck[0],true);
-  const f=S.querySelector(".sc.front");f.classList.add("enter");ambient(deck[0].backdrop||deck[0].poster);tilt(f);hydrateCard(f,deck[0]);deck.slice(1,4).forEach(x=>{details(x);if(x.poster){const im=new Image();im.src=IMG+"w500"+x.poster}});
+  const f=S.querySelector(".sc.front");f.classList.add("enter");ambient(deck[0].backdrop||deck[0].poster);tilt(f);hydrateCard(f,deck[0]);const nx=deck[1];if(nx)details(nx).then(d=>d&&stillsOf(nx,d));deck.slice(1,4).forEach(x=>{details(x);if(x.poster){const im=new Image();im.src=IMG+"w500"+x.poster}});
   attachDrag(f);
 }
 function moreInfo(){const t=$("#stack .sc.front");if(t)t.scrollTo({top:t.scrollTop>40?0:t.querySelector(".info").offsetTop-50,behavior:"smooth"})}
@@ -889,7 +920,8 @@ async function openDetail(it){
   soc();
   if(!it.kind){$("#dX").innerHTML="";return}
   const d=await details(it);if(!$("#det"))return;if(d?.seasons)DET_SEASONS.set(it.k,d.seasons.filter(x=>x.season_number>0));
-  const gal=fr=>{const g=$("#dGal");if(g)g.innerHTML=fr.slice(1).map(f=>`<img src="${f.u}" alt="" loading="lazy">`).join("")};gal(framesOf(it,d).slice(0,9));uniqFrames(framesOf(it,d),d?.backdrop_path||it.backdrop).then(gal);
+  // the cover art is already the page header, so its variants are left out of the gallery
+  const box=$("#dGal"),main=d?.backdrop_path||it.backdrop,state={};Promise.all([stillsOf(it,d),main?loadStill(tmdbStill(main),state):null]).then(([list,cover])=>{if(!box?.isConnected)return;const other=cover?list.filter(f=>likeness(f.sig,cover.sig)<=SAME):list;box.innerHTML=(other.length>1?other:list).map(f=>`<img src="${f.u}" alt="">`).join("")});
   $("#dX").innerHTML=detailsHTML(it,d);loadColl($("#dX"));loadImdb($("#dX"));
 }
 const RX=["🔥","😂","😱","❤️","🤔","👎"],DET_SEASONS=new Map();
