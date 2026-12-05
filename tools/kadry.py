@@ -11,7 +11,7 @@ def queue():
     q=collections.OrderedDict()
     def add(kind,r):
         if r.get("id") and r.get("poster_path"): q.setdefault(f"{kind}-{r['id']}",{"t":r.get("title") or r.get("name"),"y":(r.get("release_date") or r.get("first_air_date") or "")[:4]})
-    for p,kind,pages in [("/trending/all/week",None,2),("/movie/popular","movie",3),("/tv/popular","tv",1),("/movie/top_rated","movie",5),("/tv/top_rated","tv",3)]:
+    for p,kind,pages in [("/trending/all/week",None,5),("/movie/popular","movie",10),("/tv/popular","tv",5),("/movie/top_rated","movie",12),("/tv/top_rated","tv",8)]:
         for i in range(1,pages+1):
             for r in tm(p,language="ru-RU",page=i)["results"]:
                 k=kind or r.get("media_type")
