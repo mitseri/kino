@@ -83,7 +83,7 @@ function factsOf(it,d){if(!d)return[];const tv=it.kind==="tv",f=[];const ly=(d.l
   return f.filter(x=>x[1])}
 // Film stills: textless backdrops → TV episode stills → frames from the trailer → cover art.
 // Every candidate is compared with the ones already kept, so near-identical shots never appear twice.
-const STILLS=new Map(),SAME=.72,WANT=6,ENOUGH=4,VLANG="ru,uk,en,null,es,fr,de,it,pl,tr,ja,ko,zh,hi,ta,te,th,id,pt";
+const STILLS=new Map(),WANT=4,VLANG="ru,uk,en,null,es,fr,de,it,pl,tr,ja,ko,zh,hi,ta,te,th,id,pt";
 const posterOf=it=>it.poster?[{u:IMG+"w500"+it.poster,still:false}]:[];
 function stillsOf(it,d){if(!STILLS.has(it.k)){const p=findStills(it,d).catch(()=>({ok:false,list:[]}));STILLS.set(it.k,p);p.then(r=>{if(!r.ok)STILLS.delete(it.k)})}return STILLS.get(it.k).then(r=>r.list)}
 function canvas(w,h){const c=document.createElement("canvas");c.width=w;c.height=h;return[c,c.getContext("2d",{willReadFrequently:true})]}
@@ -95,36 +95,52 @@ function trimBars(img){const W=160,H=90,[,x]=canvas(W,H);x.drawImage(img,0,0,W,H
   const v=Math.min(run(H/4|0,i=>row(i)),run(H/4|0,i=>row(H-1-i))),h=Math.min(run(W/4,i=>col(i)),run(W/4,i=>col(W-1-i)));
   const sx=h?(h+1)*img.width/W:0,sy=v?(v+1)*img.height/H:0,[c,cx]=canvas(Math.round(img.width-2*sx),Math.round(img.height-2*sy));
   cx.drawImage(img,sx,sy,img.width-2*sx,img.height-2*sy,0,0,c.width,c.height);return c}
-// signature: the whole frame plus zoomed-in windows of it, so a crop or re-grade of the same shot still matches
-function signature(img){const[base,bx]=canvas(96,54);bx.drawImage(img,0,0,96,54);const g=grays(bx,96,54);let m=0,v=0;g.forEach(p=>m+=p);m/=g.length;g.forEach(p=>v+=(p-m)**2);
+// the 96×54 grey frame and windows of it, each shrunk to 24×14, zero mean, unit length
+function windows(g){const[base,bx]=canvas(96,54),id=bx.createImageData(96,54);for(let i=0;i<g.length;i++){id.data[i*4]=id.data[i*4+1]=id.data[i*4+2]=g[i];id.data[i*4+3]=255}bx.putImageData(id,0,0);
   const[,x]=canvas(24,14),crops=[];
   for(const s of[1,.9,.8,.7,.6])for(const fx of s===1?[0]:[0,.25,.5,.75,1])for(const fy of s===1?[0]:[0,.5,1]){
     x.drawImage(base,(96-96*s)*fx,(54-54*s)*fy,96*s,54*s,0,0,24,14);const p=grays(x,24,14);let a=0;p.forEach(q=>a+=q);a/=p.length;let n=0;for(let i=0;i<p.length;i++){p[i]-=a;n+=p[i]*p[i]}n=Math.sqrt(n)||1;for(let i=0;i<p.length;i++)p[i]/=n;crops.push(p)}
-  return{blank:m<16||Math.sqrt(v/g.length)<12,crops}}
-function likeness(a,b){let best=-1;const dot=(p,q)=>{let s=0;for(let i=0;i<p.length;i++)s+=p[i]*q[i];if(s>best)best=s};b.crops.forEach(q=>dot(a.crops[0],q));a.crops.forEach(p=>dot(p,b.crops[0]));return best}
+  return crops}
+// signature: the whole frame plus zoomed-in windows of it, so a crop or re-grade of the same shot still matches
+function signature(img){const[base,bx]=canvas(96,54);bx.drawImage(img,0,0,96,54);const g=grays(bx,96,54);let m=0,v=0;g.forEach(p=>m+=p);m/=g.length;g.forEach(p=>v+=(p-m)**2);
+  const crops=windows(g);
+  const[,mx]=canvas(96,54);mx.translate(96,0);mx.scale(-1,1);mx.drawImage(base,0,0);
+  return{blank:m<16||Math.sqrt(v/g.length)<12,crops,flip:windows(grays(mx,96,54)),hist:colors(bx.getImageData(0,0,96,54).data)}}
+// 4×4×4 colour histogram with soft bins: the same promo art re-cropped or re-composed keeps its palette
+function colors(p){const h=new Float32Array(64),n=p.length/4;for(let i=0;i<p.length;i+=4){const r=p[i]/85,g=p[i+1]/85,b=p[i+2]/85,r0=Math.min(2,r|0),g0=Math.min(2,g|0),b0=Math.min(2,b|0);
+  for(let c=0;c<8;c++){const x=c&4?1:0,y=c&2?1:0,z=c&1;h[(r0+x)*16+(g0+y)*4+b0+z]+=(x?r-r0:1-r+r0)*(y?g-g0:1-g+g0)*(z?b-b0:1-b+b0)/n}}return h}
+function shape(a,b){let best=-1;const dot=(p,q)=>{let s=0;for(let i=0;i<p.length;i++)s+=p[i]*q[i];if(s>best)best=s};b.forEach(q=>dot(a[0],q));a.forEach(p=>dot(p,b[0]));return best}
+// [outline match (mirrored too), shared colours]
+function compare(a,b){let c=0;for(let i=0;i<64;i++)c+=Math.min(a.hist[i],b.hist[i]);return[Math.max(shape(a.crops,b.crops),shape(a.flip,b.crops)),c]}
+function isDup(a,b){const[g,c]=compare(a,b);return g>.6||c>.72||(c>.55&&g>.38)}
+const closeness=(a,b)=>Math.max(...compare(a,b));
+// the poster whole and three 16:9 slices of it, so a frame repeating the cover is dropped
+async function posterRefs(path){if(!path)return[];try{const r=await fetch(IMG+"w342"+path+"?cors=1",{mode:"cors"});if(!r.ok)return[];const img=await createImageBitmap(await r.blob()),w=img.width,h=img.height;
+  return[signature(img),...[.05,.25,.45].map(t=>{const[c,x]=canvas(w,Math.round(w*9/16));x.drawImage(img,0,h*t,w,c.height,0,0,w,c.height);return signature(c)})]}catch(e){return[]}}
 async function loadStill(c,state){for(const s of[c,c.spare].filter(Boolean)){try{
     const r=await fetch(s.probe,{mode:"cors"});if(!r.ok)continue;const img=await createImageBitmap(await r.blob());if(img.width<=160)continue;
     if(!c.video)return{u:s.u,sig:signature(img)};
     const cut=trimBars(img),sig=signature(cut);if(sig.blank)return null;const blob=await new Promise(ok=>cut.toBlob(ok,"image/jpeg",.9));return{u:URL.createObjectURL(blob),sig}
   }catch(e){state.ok=false}}return null}
 // pick the most different frames first; anything too close to a kept one is dropped
-async function addStills(cands,kept,state){let pool=(await Promise.all(cands.map((c,rank)=>loadStill(c,state).then(s=>s&&{...s,rank})))).filter(Boolean);
+async function addStills(cands,kept,state,cover){if(!cands.length||kept.length>=WANT)return;let pool=(await Promise.all(cands.map((c,rank)=>loadStill(c,state).then(s=>s&&{...s,rank})))).filter(p=>p&&!cover.some(c=>isDup(p.sig,c)));
   while(kept.length<WANT&&pool.length){let best=null,score=-9;
-    pool=pool.filter(p=>{const near=kept.reduce((m,k)=>Math.max(m,likeness(p.sig,k.sig)),0);if(near>SAME)return false;const sc=1-near-p.rank*.015;if(sc>score){score=sc;best=p}return true});
+    pool=pool.filter(p=>{if(kept.some(k=>isDup(p.sig,k.sig)))return false;const sc=1-kept.reduce((m,k)=>Math.max(m,closeness(p.sig,k.sig)),0)-p.rank*.008;if(sc>score){score=sc;best=p}return true});
     if(!best)break;kept.push(best);pool=pool.filter(p=>p!==best)}}
 const tmdbStill=path=>({u:IMG+"w780"+path,probe:IMG+"w300"+path+"?cors=1"});
 async function findStills(it,d){const state={ok:!!d},kept=[],main=d?.backdrop_path||it.backdrop;
   const all=[...(d?.images?.backdrops||[])].sort((a,b)=>b.vote_average-a.vote_average||b.vote_count-a.vote_count);
-  await addStills(all.filter(b=>!b.iso_639_1&&b.file_path!==main).slice(0,18).map(b=>tmdbStill(b.file_path)),kept,state);
-  if(kept.length<ENOUGH&&it.kind==="tv")try{const eps=((await tmdb(`/tv/${it.id}/season/1`)).episodes||[]).map(e=>e.still_path).filter(Boolean),step=Math.max(1,eps.length/10);
-    await addStills(Array.from({length:Math.min(10,eps.length)},(_,i)=>tmdbStill(eps[Math.floor(i*step)])),kept,state)}catch(e){state.ok=false}
-  if(kept.length<ENOUGH&&d)try{const order=["ru","uk","en"];
+  const cover=await posterRefs(d?.poster_path||it.poster),add=c=>addStills(c,kept,state,cover);
+  await add(all.filter(b=>!b.iso_639_1&&b.file_path!==main).slice(0,30).map(b=>tmdbStill(b.file_path)));
+  if(kept.length<WANT&&it.kind==="tv")try{const eps=((await tmdb(`/tv/${it.id}/season/1`)).episodes||[]).map(e=>e.still_path).filter(Boolean),step=Math.max(1,eps.length/10);
+    await add(Array.from({length:Math.min(10,eps.length)},(_,i)=>tmdbStill(eps[Math.floor(i*step)])))}catch(e){state.ok=false}
+  if(kept.length<WANT&&d)try{const order=["ru","uk","en"];
     const vs=((await tmdb(`/${it.kind}/${it.id}/videos`,{include_video_language:VLANG})).results||[]).filter(v=>v.site==="YouTube"&&["Trailer","Teaser","Clip"].includes(v.type)&&/^[\w-]{11}$/.test(v.key))
       .sort((a,b)=>(order.includes(a.iso_639_1)?order.indexOf(a.iso_639_1):3)-(order.includes(b.iso_639_1)?order.indexOf(b.iso_639_1):3)).slice(0,3);
     const yt=(k,n)=>({u:"",probe:`/yt/${k}/${n}.jpg`});
-    await addStills(vs.flatMap(v=>[1,2,3].map(i=>({...yt(v.key,"maxres"+i),video:true,spare:yt(v.key,"sd"+i)}))),kept,state)}catch(e){state.ok=false}
-  if(kept.length<ENOUGH&&main)await addStills([tmdbStill(main)],kept,state);
-  if(kept.length<2)await addStills(all.filter(b=>b.iso_639_1&&b.file_path!==main).slice(0,5).map(b=>tmdbStill(b.file_path)),kept,state);
+    await add(vs.flatMap(v=>[1,2,3].map(i=>({...yt(v.key,"maxres"+i),video:true,spare:yt(v.key,"sd"+i)}))))}catch(e){state.ok=false}
+  if(kept.length<2&&main)await add([tmdbStill(main)]);
+  if(kept.length<2)await add(all.filter(b=>b.iso_639_1&&b.file_path!==main).slice(0,5).map(b=>tmdbStill(b.file_path)));
   return{ok:state.ok,list:kept.map(k=>({u:k.u,still:true,sig:k.sig}))}}
 function videosOf(d){const order=["ru","uk","en"],nm={Trailer:"Трейлер",Teaser:"Тизер",Clip:"Отрывок",Featurette:"О съёмках"},ln={ru:"рус",uk:"укр",en:"англ"};
   return (d?.videos?.results||[]).filter(v=>v.site==="YouTube"&&nm[v.type]).sort((a,b)=>Object.keys(nm).indexOf(a.type)-Object.keys(nm).indexOf(b.type)||order.indexOf(a.iso_639_1)-order.indexOf(b.iso_639_1))
@@ -921,7 +937,7 @@ async function openDetail(it){
   if(!it.kind){$("#dX").innerHTML="";return}
   const d=await details(it);if(!$("#det"))return;if(d?.seasons)DET_SEASONS.set(it.k,d.seasons.filter(x=>x.season_number>0));
   // the cover art is already the page header, so its variants are left out of the gallery
-  const box=$("#dGal"),main=d?.backdrop_path||it.backdrop,state={};Promise.all([stillsOf(it,d),main?loadStill(tmdbStill(main),state):null]).then(([list,cover])=>{if(!box?.isConnected)return;const other=cover?list.filter(f=>likeness(f.sig,cover.sig)<=SAME):list;box.innerHTML=(other.length>1?other:list).map(f=>`<img src="${f.u}" alt="">`).join("")});
+  const box=$("#dGal"),main=d?.backdrop_path||it.backdrop,state={};Promise.all([stillsOf(it,d),main?loadStill(tmdbStill(main),state):null]).then(([list,cover])=>{if(!box?.isConnected)return;const other=cover?list.filter(f=>!isDup(f.sig,cover.sig)):list;box.innerHTML=(other.length?other:list).map(f=>`<img src="${f.u}" alt="">`).join("")});
   $("#dX").innerHTML=detailsHTML(it,d);loadColl($("#dX"));loadImdb($("#dX"));
 }
 const RX=["🔥","😂","😱","❤️","🤔","👎"],DET_SEASONS=new Map();
