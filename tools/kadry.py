@@ -23,6 +23,22 @@ def queue():
             for r in tm("/discover/"+m[1],language="ru-RU",**kw)["results"][:10]: add(m[1],r)
     json.dump(q,open("queue.json","w",encoding="utf-8"),ensure_ascii=False)
     print("queue",len(q))
+def more(total):
+    # дополняет очередь самыми оценёнными (3 фильма на 1 сериал), пока отобранное + очередь не дадут total
+    q=json.load(open("queue.json",encoding="utf-8"))
+    done=json.load(open(SITE+"kadry.json",encoding="utf-8"))
+    seen=json.load(open("index.json")) if os.path.exists("index.json") else {}
+    need=total-len(done)-sum(1 for k in q if k not in done and k not in seen)
+    def feed(kind):
+        for i in range(1,501):
+            for r in tm("/discover/"+kind,language="ru-RU",sort_by="vote_count.desc",include_adult="false",page=i)["results"]:
+                k=f"{kind}-{r['id']}"
+                if r.get("poster_path") and k not in q and k not in done: yield k,{"t":r.get("title") or r.get("name"),"y":(r.get("release_date") or r.get("first_air_date") or "")[:4]}
+    m,t=feed("movie"),feed("tv")
+    for n in range(max(need,0)):
+        k,v=next(t if n%4==3 else m); q[k]=v
+    json.dump(q,open("queue.json","w",encoding="utf-8"),ensure_ascii=False)
+    print("added",max(need,0),"queue",len(q))
 def thumb(p):
     try: return Image.open(io.BytesIO(urllib.request.urlopen(urllib.request.Request("https://image.tmdb.org/t/p/w300"+p,headers={"User-Agent":"Mozilla/5.0"}),timeout=30).read())).convert("RGB")
     except Exception: return None
@@ -30,11 +46,11 @@ def sheet(k,m):
     kind,i=k.split("-")
     d=tm(f"/{kind}/{i}",language="ru-RU",append_to_response="images",include_image_language="null")
     b=sorted(d.get("images",{}).get("backdrops",[]),key=lambda x:(-x["vote_average"],-x["vote_count"]))
-    paths=[x["file_path"] for x in b if not x.get("iso_639_1")][:20]
+    paths=[x["file_path"] for x in b if not x.get("iso_639_1")][:15]
     if kind=="tv" and len(paths)<12:
         try:
             e=[x["still_path"] for x in tm(f"/tv/{i}/season/1")["episodes"] if x.get("still_path")]
-            paths+=e[::max(1,len(e)//8)][:20-len(paths)]
+            paths+=e[::max(1,len(e)//8)][:15-len(paths)]
         except Exception: pass
     with cf.ThreadPoolExecutor(8) as ex: ims=list(ex.map(thumb,paths))
     pairs=[(p,im) for p,im in zip(paths,ims) if im]
@@ -55,6 +71,7 @@ def build():
     print("kadry.json films",len(out))
 if sys.argv[1]=="build": build()
 elif sys.argv[1]=="queue": queue()
+elif sys.argv[1]=="more": more(int(sys.argv[2]))
 else:
     q=json.load(open("queue.json",encoding="utf-8"))
     have=json.load(open("index.json")) if os.path.exists("index.json") else {}
