@@ -2,6 +2,9 @@
   X-Content-Type-Options: nosniff
   Referrer-Policy: strict-origin-when-cross-origin
   X-Frame-Options: SAMEORIGIN
+/kadry.json
+  Cache-Control: no-cache
+
 /*.png
   Cache-Control: public, max-age=2592000, immutable
 /*.jpg

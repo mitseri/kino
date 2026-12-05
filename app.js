@@ -128,7 +128,11 @@ async function addStills(cands,kept,state,cover){if(!cands.length||kept.length>=
     pool=pool.filter(p=>{if(kept.some(k=>isDup(p.sig,k.sig)))return false;const sc=1-kept.reduce((m,k)=>Math.max(m,closeness(p.sig,k.sig)),0)-p.rank*.008;if(sc>score){score=sc;best=p}return true});
     if(!best)break;kept.push(best);pool=pool.filter(p=>p!==best)}}
 const tmdbStill=path=>({u:IMG+"w780"+path,probe:IMG+"w300"+path+"?cors=1"});
-async function findStills(it,d){const state={ok:!!d},kept=[],main=d?.backdrop_path||it.backdrop;
+// hand-picked stills (kadry.json, built by tools/kadry.py) win; everything else goes through the automatic selection
+let KADRY;
+const curated=()=>KADRY||(KADRY=fetch("kadry.json").then(r=>{if(!r.ok)throw 0;return r.json()}).catch(()=>{KADRY=null;return{}}));
+async function findStills(it,d){const own=(await curated())[it.k];if(own?.length)return{ok:true,list:own.map(p=>({u:IMG+"w780"+p,still:true}))};
+  const state={ok:!!d},kept=[],main=d?.backdrop_path||it.backdrop;
   const all=[...(d?.images?.backdrops||[])].sort((a,b)=>b.vote_average-a.vote_average||b.vote_count-a.vote_count);
   const cover=await posterRefs(d?.poster_path||it.poster),add=c=>addStills(c,kept,state,cover);
   await add(all.filter(b=>!b.iso_639_1&&b.file_path!==main).slice(0,30).map(b=>tmdbStill(b.file_path)));
@@ -937,7 +941,7 @@ async function openDetail(it){
   if(!it.kind){$("#dX").innerHTML="";return}
   const d=await details(it);if(!$("#det"))return;if(d?.seasons)DET_SEASONS.set(it.k,d.seasons.filter(x=>x.season_number>0));
   // the cover art is already the page header, so its variants are left out of the gallery
-  const box=$("#dGal"),main=d?.backdrop_path||it.backdrop,state={};Promise.all([stillsOf(it,d),main?loadStill(tmdbStill(main),state):null]).then(([list,cover])=>{if(!box?.isConnected)return;const other=cover?list.filter(f=>!isDup(f.sig,cover.sig)):list;box.innerHTML=(other.length?other:list).map(f=>`<img src="${f.u}" alt="">`).join("")});
+  const box=$("#dGal"),main=d?.backdrop_path||it.backdrop,state={};Promise.all([stillsOf(it,d),main?loadStill(tmdbStill(main),state):null]).then(([list,cover])=>{if(!box?.isConnected)return;const other=list.filter(f=>f.sig?!(cover&&isDup(f.sig,cover.sig)):!(main&&f.u.endsWith(main)));box.innerHTML=(other.length?other:list).map(f=>`<img src="${f.u}" alt="">`).join("")});
   $("#dX").innerHTML=detailsHTML(it,d);loadColl($("#dX"));loadImdb($("#dX"));
 }
 const RX=["🔥","😂","😱","❤️","🤔","👎"],DET_SEASONS=new Map();
