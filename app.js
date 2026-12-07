@@ -1004,6 +1004,13 @@ async function openColl(i){const c=COLLS[i];collOpen=i;sq="";
     sres=pages.flatMap(r=>r.results||[]).filter(x=>x.poster_path&&(kind||x.media_type==="movie"||x.media_type==="tv")).map(x=>itemFrom(x,kind||x.media_type)).filter((x,j,a)=>a.findIndex(y=>y.k===x.k)===j)}catch(e){sres=[]}
   renderSearch()}
 let sq="",sres=[],speople=[],ssim=[];
+/* aliases.json: прокатные/народные названия, которых нет в TMDB («Загадай свою смерть» → Girigo) */
+let ALIAS=null;
+async function aliasHits(q){const nz=x=>(x||"").toLowerCase().replace(/ё/g,"е").replace(/[^\p{L}\p{N}]+/gu," ").trim(),n=nz(q);if(n.length<4)return[];
+  if(!ALIAS){try{ALIAS=await fetch("/aliases.json",{cache:"no-cache"}).then(r=>r.json())}catch(_){ALIAS={}}}
+  const ids=[...new Set(Object.keys(ALIAS).filter(k=>k!=="_"&&(nz(k).startsWith(n)||n.startsWith(nz(k)))).map(k=>ALIAS[k]))].slice(0,5);
+  const out=await Promise.all(ids.map(v=>{const[kind,id]=String(v).split(":");return tmdb("/"+kind+"/"+id).then(r=>r&&r.id&&r.poster_path?itemFrom(r,kind):null).catch(()=>null)}));
+  return out.filter(Boolean)}
 /* история поиска: последние 8 запросов, в localStorage; сохраняется, когда пользователь открыл результат */
 const shGet=()=>{try{return JSON.parse(localStorage.getItem("km_sh")||"[]")}catch(e){return[]}};
 const shAdd=q=>{q=(q||"").trim();if(q.length<2)return;try{localStorage.setItem("km_sh",JSON.stringify([q,...shGet().filter(x=>x.toLowerCase()!==q.toLowerCase())].slice(0,8)))}catch(e){}};
@@ -1031,6 +1038,7 @@ function renderSearch(){
   draw();let t;$("#sq").oninput=e=>{clearTimeout(t);t=setTimeout(async()=>{sq=e.target.value.trim();if(collOpen!=null&&sq){collOpen=null;$("#cBack")?.parentElement.nextElementSibling?.remove();$("#cBack")?.parentElement.remove()}if(!sq){sres=[];ssim=[];return draw()}
     try{const r=await tmdb("/search/multi",{query:sq,include_adult:"false"});speople=(r.results||[]).filter(x=>x.media_type==="person"&&x.profile_path).slice(0,8);
       sres=(r.results||[]).filter(x=>(x.media_type==="movie"||x.media_type==="tv")&&x.poster_path).map(x=>itemFrom(x)).slice(0,20);
+      try{const al=await aliasHits(sq);if(al.length)sres=[...al,...sres.filter(x=>!al.some(y=>y.k===x.k))].slice(0,20)}catch(_){}
       if(!sres.length){/* е/ё и знаки препинания: TMDB ищет строго, поэтому берём начало первого слова и сверяем сами */
         const nz=s=>(s||"").toLowerCase().replace(/ё/g,"е").replace(/[^\p{L}\p{N}]+/gu," ").trim(),ws=nz(sq).split(" ").filter(Boolean);
         if(ws.length){const w=ws[0],ix=w.indexOf("е"),pre=w.slice(0,ix>=3?ix:Math.min(w.length,4));
