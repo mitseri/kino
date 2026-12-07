@@ -37,19 +37,23 @@ Deno.serve(async (req) => {
       (select count(distinct sid)::int from km_events where at>now()-interval '7 days') visits_7d,
       (select count(distinct sid)::int from km_events) visits_all,
       (select count(distinct sid)::int from km_events where at>now()-interval '7 days' and guest) guests_7d,
+      (select count(distinct k)::int from (select user_id::text k, at from km_swipes union all select coalesce(user_id::text,sid::text), at from km_events) a where at>now()-interval '24 hours') active_24h,
+      (select count(distinct k)::int from (select user_id::text k, at from km_swipes union all select coalesce(user_id::text,sid::text), at from km_events) a where at>now()-interval '7 days') active_7d,
       (select count(*)::int from km_errors where at>now()-interval '24 hours') errors_24h`;
     const series = await sql`with d as (select generate_series((now() at time zone 'Europe/Kyiv')::date-13,(now() at time zone 'Europe/Kyiv')::date,'1 day')::date as day)
       select d.day::text as day,
         (select count(distinct sid)::int from km_events where (at at time zone 'Europe/Kyiv')::date=d.day) visits,
         (select count(*)::int from km_profiles where (created_at at time zone 'Europe/Kyiv')::date=d.day) regs,
-        (select count(*)::int from km_swipes where (at at time zone 'Europe/Kyiv')::date=d.day) swipes
+        (select count(*)::int from km_swipes where (at at time zone 'Europe/Kyiv')::date=d.day) swipes,
+        (select count(distinct k)::int from (select user_id::text k, at from km_swipes union all select coalesce(user_id::text,sid::text), at from km_events) a where (at at time zone 'Europe/Kyiv')::date=d.day) active
       from d order by 1`;
     const users = await sql`select p.name, p.username, p.created_at, (p.partner is not null) paired, coalesce(p.lang,'') lang,
         coalesce(au.email,'') email, coalesce(au.raw_app_meta_data->>'provider','') prov, au.last_sign_in_at,
         (select ip from km_events e where e.user_id=p.user_id and e.ip is not null order by e.at desc limit 1) ip,
         (select cc from km_events e where e.user_id=p.user_id and e.cc is not null order by e.at desc limit 1) cc,
         (select count(*)::int from km_swipes s where s.user_id=p.user_id) swipes,
-        (select max(at) from km_swipes s where s.user_id=p.user_id) last_swipe
+        (select max(at) from km_swipes s where s.user_id=p.user_id) last_swipe,
+        greatest((select max(at) from km_swipes s where s.user_id=p.user_id),(select max(at) from km_events e where e.user_id=p.user_id),au.last_sign_in_at) last_seen
       from km_profiles p left join auth.users au on au.id=p.user_id order by p.created_at desc limit 300`;
     const visits = await sql`select e.at, e.ev, coalesce(e.dev,'') dev, coalesce(e.lang,'') lang, e.guest, coalesce(e.ref,'') ref, left(e.sid::text,6) sid,
         coalesce(e.ip,'') ip, coalesce(e.cc,'') cc, coalesce(pp.name,'') uname, coalesce(pp.username,'') uuser, coalesce(au.email,'') email

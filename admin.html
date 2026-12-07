@@ -66,7 +66,7 @@ button{font:inherit;cursor:pointer;color:var(--tx)}
 .err{color:var(--red);font-size:.85rem;min-height:1.2em;margin-top:8px}.mut{color:var(--mut);font-size:.82rem}.empty{color:var(--mut);padding:8px 2px}
 @media(max-width:980px){.ov{grid-template-columns:1fr 1fr}.ov>.chartc{grid-column:1/-1}}
 @media(max-width:720px){
- .shell{grid-template-columns:minmax(0,1fr)}.main{min-width:0}.side{position:static;padding:6px;order:2;position:sticky;bottom:10px;top:auto;z-index:20;box-shadow:0 10px 34px rgba(70,45,20,.25)}
+ .shell{grid-template-columns:minmax(0,1fr)}.main{min-width:0}.side{padding:6px;position:fixed;left:14px;right:14px;top:auto;bottom:calc(env(safe-area-inset-bottom) + 10px);z-index:20;box-shadow:0 10px 34px rgba(70,45,20,.25)}body{padding-bottom:calc(env(safe-area-inset-bottom) + 84px)}
  .nav{flex-direction:row;justify-content:space-around}.nav button{width:auto;flex:1;border-radius:99px;grid-auto-flow:column;gap:6px;height:42px}.nav button.on b{display:inline;color:#fff;font-size:.8rem}
  .main{padding:16px;min-height:0}.hello{font-size:1.5rem}.ov{grid-template-columns:1fr}.topbar .t small{display:none}
 }
@@ -87,7 +87,7 @@ button{font:inherit;cursor:pointer;color:var(--tx)}
 const URL_="https://ebswykhozbzobrypderu.supabase.co/functions/v1/kino-admin";
 const $=s=>document.querySelector(s),app=$("#app");
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
-let D=null,tab="visits",sec="over",timer=null;
+let D=null,tab="active",sec="over",timer=null;
 function ago(t){if(!t)return"—";const s=(Date.now()-new Date(t))/1e3;if(s<60)return"только что";if(s<3600)return Math.floor(s/60)+" мин назад";if(s<86400)return Math.floor(s/3600)+" ч назад";return Math.floor(s/86400)+" дн назад"}
 function login(msg=""){clearInterval(timer);app.innerHTML=`<div class="login glass"><h1 style="margin:0">🎬 Kinomatch</h1><div class="mut">Админка. Введите ключ доступа</div><input id="k" type="password" placeholder="Ключ" autocomplete="current-password"><button class="btn" id="go">Войти</button><div class="err">${esc(msg)}</div></div>`;
   const go=()=>{const v=$("#k").value.trim();if(!v)return;localStorage.kmAdm=v;load(true)};$("#go").onclick=go;$("#k").onkeydown=e=>e.key==="Enter"&&go()}
@@ -108,7 +108,7 @@ function usersView(){
   const chip=(k,n)=>`<button data-uf="${k}" class="${uf===k?"on":""}">${n}</button>`;
   return`<h1 class="hello">Люди</h1><p class="sub">Всего: ${all.length}${all.length>=300?" (показаны последние 300)":""} · найдено: ${L.length}</p>
    <div class="utool"><input id="uq" type="search" placeholder="Поиск: имя, @ник, почта, IP" value="${esc(uq)}"><div class="seg" style="margin:0">${chip("all","Все")}${chip("pair","В паре")}${chip("act","Активные")}${chip("idle","Без свайпов")}</div></div>
-   <div class="utab"><div class="uh"><span>Имя / почта</span><span>IP</span><span>Рег.</span><span>Свайпов</span><span>Был</span></div>${L.slice(0,un).map(u=>`<div class="ur"><span class="n"><i class="d ${u.paired?"g":""}"></i><b>${esc(u.name||u.username||"без имени")}</b>${u.paired?'<em class="pr">в паре</em>':""}<small>${u.email?esc(u.email):(u.username?"@"+esc(u.username):"")}${u.prov?` · ${esc(u.prov==="email"?"почта":u.prov)}`:""}</small></span><span class="ip">${u.ip?esc(u.ip)+(u.cc?" "+esc(u.cc):""):"—"}</span><span>${ago(u.created_at)}</span><span>${u.swipes}</span><span>${u.last_swipe?ago(u.last_swipe):"—"}</span></div>`).join("")||'<div class="empty">Никого не нашлось</div>'}</div>
+   <div class="utab"><div class="uh"><span>Имя / почта</span><span>Страна</span><span>Рег.</span><span>Свайпов</span><span>Был</span></div>${L.slice(0,un).map(u=>`<div class="ur"><span class="n"><i class="d ${u.paired?"g":""}"></i><b>${esc(u.name||u.username||"без имени")}</b>${u.paired?'<em class="pr">в паре</em>':""}<small>${u.email?esc(u.email):(u.username?"@"+esc(u.username):"")}${u.prov?` · ${esc(u.prov==="email"?"почта":u.prov)}`:""}</small></span><span class="ip" title="${esc(u.ip||"")}">${u.cc?flag(u.cc)+" "+esc(u.cc):"—"}</span><span>${ago(u.created_at)}</span><span>${u.swipes}</span><span>${u.last_seen?ago(u.last_seen):"—"}</span></div>`).join("")||'<div class="empty">Никого не нашлось</div>'}</div>
    ${L.length>un?`<button class="btn l" id="umore" style="width:100%;margin-top:10px">Показать ещё (${L.length-un})</button>`:""}`}
 function draw(){
   const t=D.totals,S=D.series,mx=Math.max(1,...S.map(x=>x[tab]));
@@ -124,15 +124,15 @@ function draw(){
   const S_={
    over:`<h1 class="hello">${greet}!</h1><p class="sub">${dt} · так идут дела у Kinomatch</p>
     <div class="ov">
-     <div class="col"><div class="card"><h3>Визитов за 24 часа</h3><div class="big">${t.visits_24h}</div><span class="hint">за 7 дней: ${t.visits_7d} · гостей: ${t.guests_7d}</span>
+     <div class="col"><div class="card"><h3>Активных за 24 часа</h3><div class="big">${t.active_24h??t.visits_24h}</div><span class="hint">за 7 дней: ${t.active_7d??"—"} · заходы на сайт (7 дн): ${t.visits_7d}, гостей ${t.guests_7d}</span>
        <div class="btns"><button class="btn" id="rf">⟳ Обновить</button><button class="btn l" id="open">Открыть сайт</button></div>
-       <div class="mini"><div><b>${t.swipers_7d}</b><span>свайпали (7 дн)</span></div><div><b>${t.swipers}</b><span>всего людей</span></div><div><b>${t.swipes}</b><span>всего свайпов</span></div></div></div></div>
+       <div class="mini"><div><b>${t.swipers_7d}</b><span>свайпали (7 дн)</span></div><div><b>${t.swipers}</b><span>свайпали всего</span></div><div><b>${t.swipes}</b><span>всего свайпов</span></div></div></div></div>
      <div class="grid2" style="align-content:start">
        <div class="card teal"><h3>Регистраций</h3><div class="big">${t.regs}</div><span class="pill">+${t.regs_24h} сутки</span> <span class="hint">+${t.regs_7d} нед.</span></div>
        <div class="card"><h3>Свайпов за 24 ч</h3><div class="big">${t.swipes_24h}</div><span class="hint">всего ${t.swipes}</span></div>
        <div class="card"><h3>Пар создано</h3><div class="big">${t.paired}</div><span class="hint">вдвоём смотрят</span></div>
        <div class="card"><h3>Ошибок за 24 ч</h3><div class="big" style="color:${t.errors_24h?"var(--red)":"var(--grn)"}">${t.errors_24h}</div><span class="hint">${t.errors_24h?"смотри раздел ⚠️":"всё чисто"}</span></div></div>
-     <div class="card chartc"><h3>Последние 14 дней</h3><div class="seg">${[["visits","Визиты"],["regs","Регистрации"],["swipes","Свайпы"]].map(([k,n])=>`<button data-t="${k}" class="${tab===k?"on":""}">${n}</button>`).join("")}</div>
+     <div class="card chartc"><h3>Последние 14 дней</h3><div class="seg">${[["active","Активные"],["regs","Регистрации"],["swipes","Свайпы"],["visits","Сайт"]].map(([k,n])=>`<button data-t="${k}" class="${tab===k?"on":""}">${n}</button>`).join("")}</div>
        <div class="chart">${S.map(x=>`<div class="${tab==="swipes"?"td":""}"><span>${x[tab]||""}</span><u style="height:${x[tab]/mx*84}%"></u><span>${x.day.slice(8)}</span></div>`).join("")}</div></div>
     </div>
     <div class="card full"><h3>Недавняя активность</h3>${D.visits.slice(0,6).map(visRow).join("")||'<div class="empty">Нет</div>'}</div>`,
