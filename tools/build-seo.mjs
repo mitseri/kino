@@ -40,10 +40,14 @@ const TR = {а:"a",б:"b",в:"v",г:"g",ґ:"g",д:"d",е:"e",є:"ye",ё:"e",ж:"
 const slug = (s, fb = "film") => String(s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().split("").map(c => TR[c] ?? c).join("").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60) || fb;
 
 async function tmdb(p, q = {}, lang = "ru-RU", tries = 3) {
-  const u = new URL(PROXY); u.searchParams.set("p", p); u.searchParams.set("language", lang);
+  // With TMDB_KEY (GitHub secret) go straight to TMDB: the Supabase proxy counted ~200 MB/day of egress from this build.
+  const direct = process.env.TMDB_KEY;
+  const u = new URL(direct ? "https://api.themoviedb.org/3" + p : PROXY);
+  if (direct) u.searchParams.set("api_key", direct); else u.searchParams.set("p", p);
+  u.searchParams.set("language", lang);
   for (const [k, v] of Object.entries(q)) u.searchParams.set(k, v);
   for (let i = 0; i < tries; i++) {
-    try { const r = await fetch(u, {headers: {apikey: KEY}}); if (r.ok) return await r.json(); } catch (e) {}
+    try { const r = await fetch(u, direct ? {} : {headers: {apikey: KEY}}); if (r.ok) return await r.json(); } catch (e) {}
     await new Promise(r => setTimeout(r, 800 * (i + 1)));
   }
   return null;
